@@ -186,10 +186,45 @@ mod_aur() {
 }
 
 mod_hyprwhspr_setup() {
-  step "Hyprwhspr post-install configuration"
+  step "Hyprwhspr post-install configuration (faster-whisper backend)"
   if command -v hyprwhspr &>/dev/null; then
-    # Install the LLM dictation cleaner (with name/place grounding) from this repo
-    local SCRIPT_SRC="$(dirname "$0")/hyprwhspr-cleantext.py"
+    local REPO_DIR
+    REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+    # 1. Install the faster-whisper backend into hyprwhspr's own venv
+    #    (~/.local/share/hyprwhspr/venv) using hyprwhspr's internal installer.
+    #    On NVIDIA hosts it pulls nvidia-cublas-cu12 + nvidia-cudnn-cu12 into the
+    #    venv, which are loaded at startup by hyprwhspr's faster-whisper backend.
+    info "Installing faster-whisper backend (CUDA libs via pip)..."
+    if HYPRWHSPR_ROOT=/usr/lib/hyprwhspr \
+       PYTHONPATH="/usr/lib/hyprwhspr/lib${PYTHONPATH:+:$PYTHONPATH}" \
+       python3 - <<'PY'
+import sys
+try:
+    from src.backend_installer import install_backend
+    ok = install_backend('faster-whisper')
+except Exception as e:
+    print(f"faster-whisper backend install error: {e}", file=sys.stderr)
+    ok = False
+raise SystemExit(0 if ok else 1)
+PY
+    then
+      info "faster-whisper backend installed (CUDA when NVIDIA GPU present)"
+    else
+      warn "faster-whisper backend install failed — fix before relying on dictation"
+    fi
+
+    # Pre-download the default model (~1.6 GB) so first dictation is instant.
+    if [[ -x "$HOME/.local/share/hyprwhspr/venv/bin/python" ]]; then
+      "$HOME/.local/share/hyprwhspr/venv/bin/python" - <<'PY' || warn "could not pre-download large-v3-turbo (will download on first use)"
+from faster_whisper import WhisperModel
+WhisperModel("large-v3-turbo", device="cpu", compute_type="float32")
+print("large-v3-turbo ready in HuggingFace cache")
+PY
+    fi
+
+    # 2. Install the LLM dictation cleaner (with name/place grounding) from this repo
+    local SCRIPT_SRC="$REPO_DIR/hyprwhspr-cleantext.py"
     local SCRIPT_DST="$HOME/.local/bin/hyprwhspr-cleantext"
     mkdir -p "$HOME/.local/bin"
     if [[ -f "$SCRIPT_SRC" ]]; then
@@ -199,28 +234,55 @@ mod_hyprwhspr_setup() {
       warn "hyprwhspr-cleantext.py not found next to arch-setup.sh"
     fi
 
-    # Point the transcription hook at the cleaner (adds it to config.json)
+    # 3. Seed config from the repo template if absent, then enforce the
+    #    faster-whisper backend + shortcut settings (idempotent).
     CFG="$HOME/.config/hyprwhspr/config.json"
+    TEMPLATE="$REPO_DIR/config/hyprwhspr/config.json"
+    mkdir -p "$(dirname "$CFG")"
+    if [[ ! -f "$CFG" && -f "$TEMPLATE" ]]; then
+      install -m 0644 "$TEMPLATE" "$CFG"
+      info "seeded $CFG from repo template"
+    fi
     if [[ -f "$CFG" ]]; then
       python3 - "$CFG" "$SCRIPT_DST" <<'PY'
 import json, sys
 cfg, dst = sys.argv[1], sys.argv[2]
 try:
-    d = json.load(open(cfg))
+    with open(cfg) as f:
+        d = json.load(f)
 except Exception:
     d = {}
 d['post_transcription_hook'] = dst
-json.dump(d, open(cfg, 'w'), indent=2)
-print("post_transcription_hook ->", dst)
+d['transcription_backend'] = 'faster-whisper'
+d['faster_whisper_model'] = 'large-v3-turbo'
+d['faster_whisper_device'] = 'auto'
+d['faster_whisper_compute_type'] = 'auto'
+d['faster_whisper_vad_filter'] = True
+d['backend'] = {'type': 'faster-whisper', 'device': 'auto'}
+d.setdefault('primary_shortcut', 'CTRL+ALT+SUPER+D')
+d.setdefault('hotkeys', {
+    'toggle_recording': 'ctrl+alt+space',
+    'push_to_talk': 'ctrl+alt+r',
+})
+with open(cfg, 'w') as f:
+    json.dump(d, f, indent=2)
+    f.write('\n')
+print("configured faster-whisper backend in", cfg)
 PY
-      info "wired post_transcription_hook into $CFG"
+      info "configured $CFG (faster-whisper / large-v3-turbo / auto CUDA)"
     else
-      warn "hyprwhspr config not found — run 'hyprwhspr setup' first"
+      warn "hyprwhspr config not found at $CFG"
     fi
 
-    # Enable the systemd user service (idempotent)
-    systemctl --user enable hyprwhspr 2>/dev/null || warn "hyprwhspr user service not found yet"
-    info "hyprwhspr ready — run 'hyprwhspr setup' once to complete backend install"
+    # 4. Enable + restart the systemd user service so the new backend loads
+    if systemctl --user enable hyprwhspr 2>/dev/null; then
+      systemctl --user restart hyprwhspr 2>/dev/null \
+        && info "hyprwhspr user service restarted" \
+        || warn "could not restart hyprwhspr user service — start it at next login"
+    else
+      warn "hyprwhspr user service not found yet"
+    fi
+    info "hyprwhspr ready — Ctrl+Alt+Super+D toggles dictation (faster-whisper on GPU)"
   else
     warn "hyprwhspr not found — install it (AUR module) first"
   fi
@@ -260,7 +322,7 @@ declare -A MODULES=(
   [browsers]="${BLUE}Browsers${NC} — chromium, firefox"
   [games_apps]="${BLUE}Games & apps${NC} — steam, discord"
   [aur]="${BLUE}AUR${NC} — yay + chrome, etcher, armbian, jellyfin, hyprwhspr"
-  [hyprwhspr_setup]="${BLUE}Hyprwhspr setup${NC} — systemd user service + backend"
+  [hyprwhspr_setup]="${BLUE}Hyprwhspr setup${NC} — faster-whisper CUDA backend, cleaner hook, shortcut"
   [ollama]="${BLUE}Ollama${NC} — local LLM runtime + gemma3:1b model for cleaner"
 )
 
@@ -288,7 +350,7 @@ declare -A PLAN=(
   [games_apps]="steam discord|-|heavy|steam is very large"
   [aur]="google-chrome balena-etcher armbian-imager-bin jdownloader2 vial-appimage jellyfin-media-player jellyfin-mpv-shim mpv-shim-default-shaders python-pystray hyprwhspr|-|heavy|AUR builds from source (slow, many deps)"
   [ollama]="ollama|ollama-cuda (GPU, +5GB); gemma3:1b model (~800MB)|heavy|local LLM runtime + model download"
-  [hyprwhspr_setup]="(post-install) cleaner + hook|-|interactive|hyprwhspr backend setup (onnx-asr model ~1GB) — SKIP for lean"
+  [hyprwhspr_setup]="(post-install) faster-whisper + nvidia-cublas-cu12 + nvidia-cudnn-cu12 + large-v3-turbo (~1.6GB) + cleaner hook|~1.9GB (large-v3-turbo + CUDA libs)|heavy|installs faster-whisper venv backend, configures Ctrl+Alt+Super+D, restarts service — SKIP for lean"
 )
 
 # ---------------------------------------------------------------- runner ----
