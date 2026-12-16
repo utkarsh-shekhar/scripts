@@ -29,10 +29,19 @@ mod_ollama() {
     info "skipping ollama-cuda (optional GPU inference; set INSTALL_OLLAMA_CUDA=yes to enable)"
   fi
 
-  # Use the packaged systemd service so it autostarts.
-  # NOTE: the unit sets HOME=/var/lib/ollama, so models live there (root-owned),
-  # independent of the user session. If you prefer ~/.ollama, run ollama manually.
-  if systemctl list-unit-files | grep -q '^ollama.service'; then
+  # Prefer an existing user-scoped Ollama unit (e.g. ollama-minicpm.service).
+  # The packaged system unit and a user unit both bind :11434 and will fight
+  # each other, so only enable the system unit when no user unit exists.
+  local user_unit
+  user_unit="$(systemctl --user list-unit-files --no-legend 'ollama*.service' 2>/dev/null | awk '{print $1; exit}' || true)"
+  if [[ -n "$user_unit" ]]; then
+    info "using existing user-scoped Ollama unit: $user_unit (not enabling system ollama.service)"
+    systemctl --user enable --now "$user_unit" 2>/dev/null || warn "could not start $user_unit"
+    sleep 1
+    ollama pull gemma3:1b || warn "could not pull gemma3:1b (is the ollama service running?)"
+  elif systemctl list-unit-files | grep -q '^ollama.service'; then
+    # NOTE: the system unit sets HOME=/var/lib/ollama, so models live there
+    # (root-owned), independent of the user session.
     enable ollama
     sleep 1
     ollama pull gemma3:1b || warn "could not pull gemma3:1b (is the ollama service running?)"
@@ -72,7 +81,7 @@ mod_cli_tools() {
 
 mod_networking() {
   step "Networking"
-  pac openssh net-tools inetutils dnsutils iproute2 iputils \
+  pac openssh net-tools inetutils iproute2 iputils \
       networkmanager network-manager-applet iwd bind wireless_tools
   enable NetworkManager
   install_ok
@@ -87,7 +96,8 @@ mod_dev_langs() {
 
 mod_media() {
   step "Media"
-  pac mpv ffmpeg vlc vlc-plugins-all obs-studio feh yt-dlp transmission-qt
+  pac mpv ffmpeg vlc vlc-plugins-all obs-studio feh yt-dlp transmission-qt \
+      jellyfin-mpv-shim mpv-shim-default-shaders python-pystray
   install_ok
 }
 
@@ -139,7 +149,7 @@ mod_bluetooth() {
 
 mod_hardware() {
   step "Hardware & firmware"
-  pac sof-firmware wacomtablet efibootmgr intel-ucode linux-headers \
+  pac sof-firmware efibootmgr intel-ucode linux-headers \
       smartmontools zram-generator alsa-utils xdg-utils xorg-xinit
   install_ok
 }
@@ -161,6 +171,7 @@ mod_aur() {
   step "AUR helper (yay)"
   if ! command -v yay &>/dev/null; then
     info "yay not found — installing from AUR..."
+    rm -rf "$HOME/.cache/yay-build"
     git clone https://aur.archlinux.org/yay.git "$HOME/.cache/yay-build"
     (cd "$HOME/.cache/yay-build" && makepkg -si --noconfirm)
     rm -rf "$HOME/.cache/yay-build"
@@ -169,8 +180,8 @@ mod_aur() {
   fi
 
   step "AUR packages"
-  # NOTE: jellyfin-mpv-shim-shaders was removed — it does not exist in AUR.
-  # mpv shaders are provided by mpv-shim-default-shaders (listed below).
+  # NOTE: jellyfin-mpv-shim, mpv-shim-default-shaders and python-pystray moved
+  # to official repos (now in mod_media). wacomtablet is AUR-only now.
   yaypkg \
     google-chrome \
     balena-etcher \
@@ -178,9 +189,7 @@ mod_aur() {
     jdownloader2 \
     vial-appimage \
     jellyfin-media-player \
-    jellyfin-mpv-shim \
-    mpv-shim-default-shaders \
-    python-pystray \
+    wacomtablet \
     hyprwhspr
   install_ok
 }
@@ -211,7 +220,17 @@ PY
     then
       info "faster-whisper backend installed (CUDA when NVIDIA GPU present)"
     else
-      warn "faster-whisper backend install failed — fix before relying on dictation"
+      # Fallback if a newer hyprwhspr package moves/renames its internal installer API:
+      # install directly into hyprwhspr's venv (same packages as requirements-faster-whisper-cuda.txt).
+      warn "hyprwhspr internal installer unavailable — falling back to direct venv pip install"
+      local HW_VENV="$HOME/.local/share/hyprwhspr/venv"
+      if [[ ! -x "$HW_VENV/bin/python" ]]; then
+        python3 -m venv --system-site-packages "$HW_VENV" || warn "could not create $HW_VENV"
+      fi
+      if [[ -x "$HW_VENV/bin/pip" ]]; then
+        "$HW_VENV/bin/pip" install --upgrade faster-whisper nvidia-cublas-cu12 nvidia-cudnn-cu12 \
+          || warn "fallback faster-whisper pip install failed"
+      fi
     fi
 
     # Pre-download the default model (~1.6 GB) so first dictation is instant.
@@ -318,7 +337,7 @@ declare -A MODULES=(
   [kde_desktop]="${BLUE}KDE Plasma${NC} — plasma-meta + sddm"
   [gpu_nvidia]="${BLUE}NVIDIA GPU${NC} — nvidia-open-dkms, nvidia-utils, realtime-privileges"
   [bluetooth]="${BLUE}Bluetooth${NC} — bluez + utils"
-  [hardware]="${BLUE}Hardware/firmware${NC} — wacom, sof-firmware, intel-ucode, zram"
+  [hardware]="${BLUE}Hardware/firmware${NC} — sof-firmware, intel-ucode, zram, tools"
   [browsers]="${BLUE}Browsers${NC} — chromium, firefox"
   [games_apps]="${BLUE}Games & apps${NC} — steam, discord"
   [aur]="${BLUE}AUR${NC} — yay + chrome, etcher, armbian, jellyfin, hyprwhspr"
@@ -336,19 +355,19 @@ ORDER=(core cli_tools networking dev_langs media audio office fonts_i18n
 declare -A PLAN=(
   [core]="base-devel git sudo bash-completion curl wget|-|light|essential build/base tools"
   [cli_tools]="neovim less man-db man-pages which file tree htop ncdu ripgrep fd bat eza jq fzf tmux vim nano zip unzip|-|light|core terminal tools"
-  [networking]="openssh net-tools inetutils dnsutils iproute2 iputils networkmanager network-manager-applet iwd bind wireless_tools|-|light|enables NetworkManager"
+  [networking]="openssh net-tools inetutils iproute2 iputils networkmanager network-manager-applet iwd bind wireless_tools|-|light|enables NetworkManager (bind provides dig/nslookup; dnsutils was retired)"
   [dev_langs]="python go rust nodejs npm python-pip tk python-pillow python-pyqt5 pulumi|-|medium|programming languages & runtimes (~1GB)"
-  [media]="mpv ffmpeg vlc vlc-plugins-all obs-studio feh yt-dlp transmission-qt|-|heavy|large media apps; obs+vlc+ffmpeg are big"
+  [media]="mpv ffmpeg vlc vlc-plugins-all obs-studio feh yt-dlp transmission-qt jellyfin-mpv-shim mpv-shim-default-shaders python-pystray|-|heavy|large media apps; obs+vlc+ffmpeg are big"
   [audio]="pipewire pipewire-pulse pipewire-alsa pipewire-jack wireplumber gst-plugin-pipewire helvum libpulse easyeffects qjackctl qpwgraph audacity lmms guitarix|-|heavy|full audio/production stack (large)"
   [office]="libreoffice-fresh|-|heavy|large office suite (~1GB)"
   [fonts_i18n]="noto-fonts noto-fonts-cjk noto-fonts-emoji noto-fonts-extra ttf-dejavu ttf-liberation fcitx5 fcitx5-configtool fcitx5-gtk fcitx5-qt fcitx5-mozc fcitx5-hangul fcitx5-chewing|-|medium|fonts + CJK IME (large font downloads)"
   [kde_desktop]="plasma-meta sddm sddm-kcm|-|heavy|full KDE Plasma desktop (very large)"
   [gpu_nvidia]="nvidia-open-dkms nvidia-utils libva-nvidia-driver dkms realtime-privileges|ollama-cuda (GPU inference)|heavy|NVIDIA drivers (~1GB)"
   [bluetooth]="bluez bluez-utils|-|light|enables bluetooth"
-  [hardware]="sof-firmware wacomtablet efibootmgr intel-ucode linux-headers smartmontools zram-generator alsa-utils xdg-utils xorg-xinit|-|medium|firmware + hardware support"
+  [hardware]="sof-firmware efibootmgr intel-ucode linux-headers smartmontools zram-generator alsa-utils xdg-utils xorg-xinit|-|medium|firmware + hardware support"
   [browsers]="chromium firefox|-|medium|web browsers"
   [games_apps]="steam discord|-|heavy|steam is very large"
-  [aur]="google-chrome balena-etcher armbian-imager-bin jdownloader2 vial-appimage jellyfin-media-player jellyfin-mpv-shim mpv-shim-default-shaders python-pystray hyprwhspr|-|heavy|AUR builds from source (slow, many deps)"
+  [aur]="google-chrome balena-etcher armbian-imager-bin jdownloader2 vial-appimage jellyfin-media-player wacomtablet hyprwhspr|-|heavy|AUR builds from source (slow, many deps)"
   [ollama]="ollama|ollama-cuda (GPU, +5GB); gemma3:1b model (~800MB)|heavy|local LLM runtime + model download"
   [hyprwhspr_setup]="(post-install) faster-whisper + nvidia-cublas-cu12 + nvidia-cudnn-cu12 + large-v3-turbo (~1.6GB) + cleaner hook|~1.9GB (large-v3-turbo + CUDA libs)|heavy|installs faster-whisper venv backend, configures Ctrl+Alt+Super+D, restarts service — SKIP for lean"
 )
