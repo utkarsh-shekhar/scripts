@@ -182,6 +182,8 @@ mod_aur() {
   step "AUR packages"
   # NOTE: jellyfin-mpv-shim, mpv-shim-default-shaders and python-pystray moved
   # to official repos (now in mod_media). wacomtablet is AUR-only now.
+  # koan is a low-memory, bit-perfect Rust TUI music player for
+  # OpenSubsonic/Navidrome servers (lightweight Firefox alternative while gaming).
   yaypkg \
     google-chrome \
     balena-etcher \
@@ -190,7 +192,8 @@ mod_aur() {
     vial-appimage \
     jellyfin-media-player \
     wacomtablet \
-    hyprwhspr
+    hyprwhspr \
+    koan
   install_ok
 }
 
@@ -340,7 +343,7 @@ declare -A MODULES=(
   [hardware]="${BLUE}Hardware/firmware${NC} — sof-firmware, intel-ucode, zram, tools"
   [browsers]="${BLUE}Browsers${NC} — chromium, firefox"
   [games_apps]="${BLUE}Games & apps${NC} — steam, discord"
-  [aur]="${BLUE}AUR${NC} — yay + chrome, etcher, armbian, jellyfin, hyprwhspr"
+  [aur]="${BLUE}AUR${NC} — yay + chrome, etcher, armbian, jellyfin, hyprwhspr, koan"
   [hyprwhspr_setup]="${BLUE}Hyprwhspr setup${NC} — faster-whisper CUDA backend, cleaner hook, shortcut"
   [ollama]="${BLUE}Ollama${NC} — local LLM runtime + gemma3:1b model for cleaner"
 )
@@ -367,7 +370,7 @@ declare -A PLAN=(
   [hardware]="sof-firmware efibootmgr intel-ucode linux-headers smartmontools zram-generator alsa-utils xdg-utils xorg-xinit|-|medium|firmware + hardware support"
   [browsers]="chromium firefox|-|medium|web browsers"
   [games_apps]="steam discord|-|heavy|steam is very large"
-  [aur]="google-chrome balena-etcher armbian-imager-bin jdownloader2 vial-appimage jellyfin-media-player wacomtablet hyprwhspr|-|heavy|AUR builds from source (slow, many deps)"
+  [aur]="google-chrome balena-etcher armbian-imager-bin jdownloader2 vial-appimage jellyfin-media-player wacomtablet hyprwhspr koan|-|heavy|AUR builds from source (slow, many deps)"
   [ollama]="ollama|ollama-cuda (GPU, +5GB); gemma3:1b model (~800MB)|heavy|local LLM runtime + model download"
   [hyprwhspr_setup]="(post-install) faster-whisper + nvidia-cublas-cu12 + nvidia-cudnn-cu12 + large-v3-turbo (~1.6GB) + cleaner hook|~1.9GB (large-v3-turbo + CUDA libs)|heavy|installs faster-whisper venv backend, configures Ctrl+Alt+Super+D, restarts service — SKIP for lean"
 )
