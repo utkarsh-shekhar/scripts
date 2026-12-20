@@ -3,6 +3,9 @@
 Turn **iris** (`192.168.10.141`, Arch Linux, KDE Plasma 6.7.5/Wayland, RTX 2060) on from
 outside the house and RDP into its desktop.
 
+> Other iris setup: **streaming stack** (CNCVerse Bridge + Stremio add-ons) —
+> [`streaming/README.md`](streaming/README.md).
+
 Full design notes, evidence, and gotchas live in the homelab repo:
 **`docs/IRIS-REMOTE-ACCESS.md`**.
 

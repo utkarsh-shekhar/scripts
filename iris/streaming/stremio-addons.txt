@@ -1,0 +1,13 @@
+# Stremio add-ons installed on iris (flatpak com.stremio.Stremio).
+# install-stremio-addons.sh opens each line with `xdg-open`; click Install in
+# Stremio's dialog for each one.
+#
+# CNCVerse Bridge (local addon server on :8080; CNCVerse Bridge must be running
+# with Start Server clicked first).
+stremio://127.0.0.1:8080/manifest.json
+#
+# Sports Streams (sports.highfly.to). The bare /manifest.json now returns
+# "Please reinstall the addon"; this is a free config created through
+# /configure (Cloudflare Turnstile) and saved server-side under this ID.
+# Configure: https://sports.highfly.to/configure#59d3b1e4-2634-4096-a797-11bc6776bebf.3c4577fb40fd6f81
+stremio://sports.highfly.to/59d3b1e4-2634-4096-a797-11bc6776bebf.3c4577fb40fd6f81/manifest.json
