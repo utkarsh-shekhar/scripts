@@ -47,7 +47,8 @@ latest release's `*_amd64.deb` asset.
 
 | File | Purpose |
 |---|---|
-| `install-cncverse.sh` | Installs/extracts CNCVerse Bridge, desktop entry, repos, extensions, configs |
+| `install-cncverse.sh` | Installs/extracts CNCVerse Bridge, patches startup pre-warm, desktop entry, repos, extensions, configs |
+| `patch-cncverse-prewarm.py` | Bytecode-patches `PluginLoader.preWarmPluginHosts()` to a no-op (fixes Start Server hanging on "Loading plugins...") |
 | `install-stremio-addons.sh` | Opens `stremio://` install URLs via `xdg-open` (Stremio protocol handler) |
 | `stremio-addons.txt` | The two add-on manifest URLs installed in Stremio |
 | `config/repos.txt` | The two Cloudstream extension repos |
@@ -84,6 +85,16 @@ latest release's `*_amd64.deb` asset.
 
 ## Gotchas
 
+- **Start Server hanging on "Loading plugins… / Starting…" is a DNS pre-warm
+  bug in the app.** Before setting `isPluginsLoaded`, `PluginLoader.preWarmPluginHosts()`
+  resolves every provider's `mainUrl` sequentially, and `AdaptiveHostDns.resolveFresh()`
+  retries the system resolver five times for each dead domain (its DoH fallback
+  loop calls `Dns.SYSTEM.lookup` again). With a handful of unreachable hosts that
+  took **2 min 42 s** on iris before the server answered on :8080.
+  `patch-cncverse-prewarm.py` replaces that method's bytecode with `return Unit`
+  (`getstatic kotlin/Unit.INSTANCE; areturn`), leaving DNS to resolve lazily on
+  first use. `install-cncverse.sh` runs it automatically; re-run the patcher
+  (or the installer) if an app update restores the original jar.
 - **Stremio caches the stream list for a title.** After changing CNCVerse
   settings, go back and reopen the title (or restart Stremio) to see the new
   list.

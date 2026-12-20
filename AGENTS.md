@@ -46,6 +46,12 @@ the separate repo `~/Documents/code/homelab` — do not put it here.
   `config/stream_prefs.json` + `config/disabled_plugins.json`.
 - CNCVerse Bridge is an unofficial app and **does not auto-start**; the user
   launches it and clicks **Start Server** on `:8080`.
+- Startup hangs on "Loading plugins... / Starting..." for minutes because
+  `preWarmPluginHosts()` does sequential DNS pre-warm of all providers (dead
+  domains × 5 system retries). `patch-cncverse-prewarm.py` bytecode-patches
+  `PluginLoader.preWarmPluginHosts()` in `shared-desktop-*.jar` to `return
+  Unit`; `install-cncverse.sh` runs it. If the app updates itself, re-apply it
+  rather than waiting out the hang.
 - `install-stremio-addons.sh` only runs `xdg-open stremio://...` for entries in
   `stremio-addons.txt`; Stremio (flatpak) shows its own install dialog. Do not
   claim an add-on was installed from a script without that UI click.

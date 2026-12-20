@@ -87,6 +87,13 @@ fi
 rm -rf "$APP_ROOT"
 cp -a "$tmp_extract/opt/cncverse-bridge" "$APP_ROOT"
 
+# Neutralise PluginLoader.preWarmPluginHosts(): its sequential DNS pre-warm
+# with dead provider domains stalls "Start Server" for minutes (see README).
+if [ -f "$here/patch-cncverse-prewarm.py" ]; then
+  say "Patching startup DNS pre-warm..."
+  python3 "$here/patch-cncverse-prewarm.py" "$APP_ROOT"
+fi
+
 # ---------------------------------------------------------------------------
 # 3. Desktop entry
 # ---------------------------------------------------------------------------
